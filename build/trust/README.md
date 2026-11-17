@@ -58,3 +58,23 @@ files, and verifies every file against `trust.json` before using it.
 **Effect.** MokList and MokListX belong to the machine, not to the drive: every
 shim on that machine (including an installed Ubuntu, Fedora, Debian ...) then
 trusts Canonical-signed binaries and refuses the revoked ones. The docs say this.
+
+## BeastBoot's own certificates: `beastboot/`
+
+`beastboot/mok.json` lists what the helper's "BeastBoot certificates on this
+computer" (`beastnet/python/beastnet/mok.py`, docs/SECURE_BOOT.md s.4) may request,
+public certificates only:
+
+- `remove`: `{"sha256": ..., "what": ...}` of old certificates to delete from MokList
+  (`mokutil --delete`). The certificate is taken from `MokListRT`, so no file is
+  needed. Add the SHA-256 of the 0.4.x release certificate here (from the 0.4.x
+  release notes). Without it the helper still offers certificates in the form 0.4.x's
+  `build/keygen.sh` made (self-signed, `CA:FALSE`, subject only
+  `CN=beast-boot Secure Boot ...`).
+- `revoke`: `{"file": "revoked/<sha256>.der", "sha256": ..., "component": "grub|kernel|wimboot", "why": ...}`
+  leaf certificates for MokListX (`mokutil --mokx --import`). Never a CA (refused), and
+  never the leaf the release itself is signed with (the helper refuses it at runtime,
+  since the stick would lock itself out; the release should check it too).
+- `files`: every file here except `mok.json`, with its SHA-256.
+
+`build/beastnet/mkinitrd.py` copies it to `/usr/share/beastnet/trust/beastboot/`.

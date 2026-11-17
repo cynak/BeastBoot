@@ -296,29 +296,37 @@ def select_modules(moddir: str, listfile: str) -> tuple[list[str], dict[str, lis
 
 
 # ---------------------------------------------------------------------------
-TRUST_SRC = os.path.join(ROOT, "build", "trust", "canonical")
-TRUST_DST = "usr/share/beastnet/trust/canonical"
+TRUST_SRC = os.path.join(ROOT, "build", "trust")
+TRUST_DST = "usr/share/beastnet/trust"
+# folder -> its manifest: canonical/ (what Ubuntu's shim trusts and revokes, for "Trust
+# Ubuntu's Secure Boot key"), beastboot/ (BeastBoot's own certificates to remove or
+# revoke, for "BeastBoot certificates on this computer").
+TRUST_SETS = {"canonical": "trust.json", "beastboot": "mok.json"}
 
 
 def add_trust_files(st: Stage) -> int:
-    """build/trust/canonical/ (what Ubuntu's shim trusts and revokes) for the
-    helper's "Trust Ubuntu's Secure Boot key"; every file must match trust.json."""
-    try:
-        with open(os.path.join(TRUST_SRC, "trust.json"), encoding="utf-8") as f:
-            listed = json.load(f)["files"]
-    except (OSError, ValueError, KeyError) as e:
-        raise BuildError(f"{TRUST_SRC}/trust.json: {e}") from None
-    found = {rel for rel, _ in bnlib.walk_files(TRUST_SRC)} - {"trust.json"}
-    if found != set(listed):
-        raise BuildError(f"{TRUST_SRC}: files differ from trust.json: {sorted(found ^ set(listed))}")
-    for rel in ["trust.json", *sorted(listed)]:
-        src = os.path.join(TRUST_SRC, rel)
-        if os.path.islink(src):
-            raise BuildError(f"{src}: symlinks are not allowed in the trust files")
-        if rel != "trust.json" and bnlib.sha256_file(src) != listed[rel]:
-            raise BuildError(f"{src}: SHA-256 differs from trust.json")
-        st.add_file(f"{TRUST_DST}/{rel}", src, "repo:" + os.path.relpath(src, ROOT), mode=0o644)
-    return len(listed) + 1
+    """build/trust/<set>/ for the helper's Secure Boot screens; every file must
+    match the set's manifest."""
+    n = 0
+    for name, manifest in TRUST_SETS.items():
+        src_dir = os.path.join(TRUST_SRC, name)
+        try:
+            with open(os.path.join(src_dir, manifest), encoding="utf-8") as f:
+                listed = json.load(f)["files"]
+        except (OSError, ValueError, KeyError) as e:
+            raise BuildError(f"{src_dir}/{manifest}: {e}") from None
+        found = {rel for rel, _ in bnlib.walk_files(src_dir)} - {manifest}
+        if found != set(listed):
+            raise BuildError(f"{src_dir}: files differ from {manifest}: {sorted(found ^ set(listed))}")
+        for rel in [manifest, *sorted(listed)]:
+            src = os.path.join(src_dir, rel)
+            if os.path.islink(src):
+                raise BuildError(f"{src}: symlinks are not allowed in the trust files")
+            if rel != manifest and bnlib.sha256_file(src) != listed[rel]:
+                raise BuildError(f"{src}: SHA-256 differs from {manifest}")
+            st.add_file(f"{TRUST_DST}/{name}/{rel}", src, "repo:" + os.path.relpath(src, ROOT), mode=0o644)
+        n += len(listed) + 1
+    return n
 
 
 def main() -> int:

@@ -78,7 +78,8 @@ STEP_LABEL = {
     DELETE: "Stop trusting Ubuntu's key",
 }
 STEP_VAR = {REVOCATIONS: "MokXNew", CA: "MokNew", DELETE: "MokDel"}
-MANAGER_ITEM = {REVOCATIONS: "Enroll MOKX", CA: "Enroll MOK", DELETE: "Delete MOK"}
+VAR_ITEM = {"MokNew": "Enroll MOK", "MokXNew": "Enroll MOKX", "MokDel": "Delete MOK", "MokXDel": "Delete MOKX"}
+MANAGER_ITEM = {step: VAR_ITEM[var] for step, var in STEP_VAR.items()}
 AUTH_VAR = {"MokNew": "MokAuth", "MokXNew": "MokXAuth", "MokDel": "MokDelAuth", "MokXDel": "MokXDelAuth"}
 
 PASSWORD_RE = re.compile(r"[A-Za-z0-9]{4,32}")
@@ -209,9 +210,61 @@ def _time(tag: int, data: bytes) -> str:
     return f"{_MONTHS[mon - 1]} {int(t[6:8]):2d} {t[8:10]}:{t[10:12]}:{t[12:14]} {t[:4]} GMT"
 
 
-def der_cert_info(der: bytes) -> tuple[str, str]:
-    """(subject as RFC 4514 text, notAfter as openssl prints it) of a DER X.509
-    certificate, read from the certificate itself."""
+def _name(der: bytes, s: int, e: int) -> str:
+    """An X.509 Name as RFC 4514 text."""
+    rdns = []
+    for tag, s1, e1 in _kids(der, s, e):
+        if tag != 0x31:
+            raise ValueError("bad name")
+        attrs = []
+        for tag2, s2, e2 in _kids(der, s1, e1):
+            kids = _kids(der, s2, e2)
+            if tag2 != 0x30 or len(kids) != 2 or kids[0][0] != 0x06:
+                raise ValueError("bad name attribute")
+            (_t, os_, oe), (vt, vs, ve) = kids
+            oid = _oid(der[os_:oe])
+            if oid in _ATTR:
+                attrs.append(f"{_ATTR[oid]}={_escape(_string(vt, der[vs:ve]))}")
+            else:
+                attrs.append(f"{oid}=#{der[oe:ve].hex()}")  # the whole value TLV
+        rdns.append("+".join(attrs))
+    return ",".join(reversed(rdns))
+
+
+def _is_ca(der: bytes, exts: tuple[int, int, int] | None) -> bool:
+    """basicConstraints cA (False when the extension or the flag is absent).
+    ``exts``: the [3] element of the tbsCertificate (its contents: Extensions)."""
+    if exts is None:
+        return False
+    _tag, s, e = _tlv(der, exts[1], exts[2])
+    for _t, s1, e1 in _kids(der, s, e):
+        kids = _kids(der, s1, e1)
+        if not kids or kids[0][0] != 0x06 or _oid(der[kids[0][1]:kids[0][2]]) != "2.5.29.19":
+            continue
+        tag, vs, ve = kids[-1]
+        if tag != 0x04:
+            raise ValueError("bad basicConstraints")
+        _t2, bs, be = _tlv(der, vs, ve)
+        inner = _kids(der, bs, be)
+        return bool(inner and inner[0][0] == 0x01 and der[inner[0][1]:inner[0][2]] != b"\x00")
+    return False
+
+
+@dataclass
+class CertFields:
+    subject: str  # RFC 4514 text
+    issuer: str
+    not_after: str  # as openssl prints it
+    ca: bool  # basicConstraints cA
+
+    @property
+    def self_issued(self) -> bool:
+        return self.subject == self.issuer
+
+
+def der_cert_fields(der: bytes) -> CertFields:
+    """Subject, issuer, notAfter and basicConstraints cA of a DER X.509
+    certificate, read from the certificate itself (no signature check)."""
     try:
         tag, s, e = _tlv(der, 0, len(der))
         if tag != 0x30 or e != len(der):
@@ -222,31 +275,24 @@ def der_cert_info(der: bytes) -> tuple[str, str]:
         tbs = _kids(der, s, e)
         if tbs and tbs[0][0] == 0xA0:  # [0] version
             tbs = tbs[1:]
-        if len(tbs) < 6 or tbs[3][0] != 0x30 or tbs[4][0] != 0x30:
+        if len(tbs) < 6 or tbs[2][0] != 0x30 or tbs[3][0] != 0x30 or tbs[4][0] != 0x30:
             raise ValueError("bad tbsCertificate")
         validity = _kids(der, tbs[3][1], tbs[3][2])
         if len(validity) != 2:
             raise ValueError("bad validity")
         not_after = _time(validity[1][0], der[validity[1][1]:validity[1][2]])
-        rdns = []
-        for tag, s, e in _kids(der, tbs[4][1], tbs[4][2]):
-            if tag != 0x31:
-                raise ValueError("bad subject")
-            attrs = []
-            for tag2, s2, e2 in _kids(der, s, e):
-                kids = _kids(der, s2, e2)
-                if tag2 != 0x30 or len(kids) != 2 or kids[0][0] != 0x06:
-                    raise ValueError("bad subject attribute")
-                (_t, os_, oe), (vt, vs, ve) = kids
-                oid = _oid(der[os_:oe])
-                if oid in _ATTR:
-                    attrs.append(f"{_ATTR[oid]}={_escape(_string(vt, der[vs:ve]))}")
-                else:
-                    attrs.append(f"{oid}=#{der[oe:ve].hex()}")  # the whole value TLV
-            rdns.append("+".join(attrs))
-        return ",".join(reversed(rdns)), not_after
+        exts = next((k for k in tbs[6:] if k[0] == 0xA3), None)
+        return CertFields(_name(der, tbs[4][1], tbs[4][2]), _name(der, tbs[2][1], tbs[2][2]),
+                          not_after, _is_ca(der, exts))
     except (IndexError, ValueError, UnicodeDecodeError) as e:
         raise ValueError(f"not a DER X.509 certificate ({e})") from None
+
+
+def der_cert_info(der: bytes) -> tuple[str, str]:
+    """(subject as RFC 4514 text, notAfter as openssl prints it) of a DER X.509
+    certificate, read from the certificate itself."""
+    f = der_cert_fields(der)
+    return f.subject, f.not_after
 
 
 # -- the trust files ----------------------------------------------------------------
@@ -534,14 +580,24 @@ class Request:
     certs: list[Cert]
     hashes: list[str]
     source: str
+    var: str = ""  # MokNew, MokXNew, MokDel (default: the step's, STEP_VAR)
 
-    @property
-    def var(self) -> str:
-        return STEP_VAR[self.step]
+    def __post_init__(self) -> None:
+        self.var = self.var or STEP_VAR[self.step]
+        if self.var not in VAR_ITEM:
+            raise ValueError(f"unknown request variable {self.var!r}")
 
     @property
     def manager_item(self) -> str:
-        return MANAGER_ITEM[self.step]
+        return VAR_ITEM[self.var]
+
+    @property
+    def mokx(self) -> bool:
+        return self.var.startswith("MokX")
+
+    @property
+    def delete(self) -> bool:
+        return self.var.endswith("Del")
 
     def expected(self) -> set[tuple[str, bytes]]:
         return ({(X509_GUID, c.der) for c in self.certs}
@@ -557,41 +613,173 @@ def check_password(password: str, again: str) -> str:
     return ""
 
 
-class TrustUbuntu:
-    """State, two-step planning and the mokutil requests."""
+class MokRequests:
+    """One request to shim's MokManager through mokutil: a one-time password,
+    the request read back from its EFI variable, and cancelled unless it holds
+    exactly what was asked for. Subclasses decide what to request."""
+
+    event = "trust"  # BEASTNET: event name
+    screen = "Trust Ubuntu's Secure Boot key"  # the screen to open again (hints)
 
     def __init__(self, paths: Paths, *, reporter: Reporter | None = None, dry_run: bool = False,
-                 runner: Runner | None = None, trust_dir: str | None = None,
-                 mokutil: str = "mokutil", say: Callable[[str], None] | None = None) -> None:
+                 runner: Runner | None = None, mokutil: str = "mokutil",
+                 say: Callable[[str], None] | None = None) -> None:
         self.paths = paths
         self.reporter = reporter or Reporter()
         self.dry_run = dry_run
         self.runner = runner or Runner(log_path=os.path.join(paths.run, "commands.log"))
-        self.trust_dir = trust_dir or os.path.join(paths.root, TRUST_DIR.lstrip("/"))
         self.mokutil = mokutil
         self.say = say or (lambda text: None)
         self.vars = EfiVars(paths.sys)
 
-    # -- reading ------------------------------------------------------------------
     def _mount_efivarfs(self) -> None:
         if self.dry_run or not self.paths.is_beast_net() or self.vars.mounted():
             return
         self.runner.run(["mount", "-t", "efivarfs", "-o", "nosuid,nodev,noexec", "efivarfs",
                          self.vars.dir], timeout=30)
 
-    def status(self) -> Status:
-        files = load_trust(self.trust_dir)
+    def _unavailable(self) -> str:
+        """Why the MOK lists cannot be read here ('' when they can)."""
         if not self.vars.is_uefi():
-            st = Status(files, UNAVAILABLE, problem=(
-                "This computer started the stick in BIOS (legacy) mode. Secure Boot, shim and "
-                "MokManager exist only when it starts in UEFI mode: choose the stick's UEFI "
-                "entry in the boot menu."))
-            self._report(st)
-            return st
+            return ("This computer started the stick in BIOS (legacy) mode. Secure Boot, shim and "
+                    "MokManager exist only when it starts in UEFI mode: choose the stick's UEFI "
+                    "entry in the boot menu.")
         self._mount_efivarfs()
         if not self.vars.mounted():
-            st = Status(files, UNAVAILABLE, problem=(
-                f"The EFI variables cannot be read: efivarfs is not mounted at {self.vars.dir}."))
+            return f"The EFI variables cannot be read: efivarfs is not mounted at {self.vars.dir}."
+        return ""
+
+    def pending(self) -> list[str]:
+        return [n for n in PENDING if self.vars.read(n) is not None]
+
+    def _submit(self, req: Request, password: str) -> Request:
+        """Ask mokutil for ``req`` (already planned against a fresh state) and
+        verify the request it wrote. Raises BeastNetError(TRUST)."""
+        self.reporter.emit(f"{self.event} request", f"step={req.step}", f"var={req.var}",
+                           f"certs={len(req.certs)}", f"hashes={len(req.hashes)}")
+        if self.dry_run:
+            self.say(f"[dry-run] would run mokutil for {req.var}: "
+                     + ", ".join([c.file for c in req.certs] + req.hashes))
+            return req
+        hash_file = self._hash_file(password)
+        try:
+            for argv in self.commands(req, hash_file):
+                cp = self.runner.run(argv, timeout=60, env=self._env())
+                if cp.returncode != 0:
+                    msg = (cp.stderr or cp.stdout).strip().splitlines()
+                    what = f"mokutil failed (exit code {cp.returncode}): {msg[-1] if msg else 'no output'}"
+                    # raises if a partial request stays behind
+                    cancelled = self._revoke(req, what)
+                    raise _err(what, ("The part it had stored was cancelled: nothing is waiting "
+                                      "for MokManager." if cancelled else "Nothing was requested.")
+                               + " The details are in /run/beastnet/commands.log (Open a shell).")
+        finally:
+            try:
+                os.unlink(hash_file)
+            except OSError:
+                pass
+        self._verify(req)
+        self.reporter.emit(f"{self.event} requested", f"step={req.step}", f"var={req.var}")
+        return req
+
+    def commands(self, req: Request, hash_file: str) -> list[list[str]]:
+        # --ignore-keyring: Ubuntu's kernel has Canonical certificates built into its
+        # own keyring; that says nothing about MokList, so mokutil must not skip them.
+        mokx = ["--mokx"] if req.mokx else []
+        out = []
+        if req.certs:
+            verb = "--delete" if req.delete else "--import"
+            out.append([self.mokutil, *mokx, "--hash-file", hash_file, "--ignore-keyring", verb,
+                        *[c.path for c in req.certs]])
+        for h in req.hashes:
+            out.append([self.mokutil, *mokx, "--hash-file", hash_file, "--import-hash", h])
+        return out
+
+    def _env(self) -> dict | None:
+        # libefivar's EFIVARFS_PATH: only when the efivars are not the real ones (tests).
+        if os.path.normpath(self.vars.dir) != DEFAULT_EFIVARS:
+            return {"EFIVARFS_PATH": self.vars.dir.rstrip("/") + "/"}
+        return None
+
+    def _hash_file(self, password: str) -> str:
+        """mokutil --generate-hash reads the password twice from stdin (no
+        terminal dialogue, the password never appears on a command line)."""
+        try:
+            cp = subprocess.run([self.mokutil, "--generate-hash"], input=f"{password}\n{password}\n",
+                                capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise _err(f"cannot run mokutil: {e}", "mokutil is part of the helper; is the stick "
+                       "complete?") from None
+        crypt = [ln.strip() for ln in cp.stdout.splitlines() if ln.strip().startswith("$")]
+        if cp.returncode != 0 or not crypt:
+            raise _err(f"mokutil could not hash the password (exit code {cp.returncode})")
+        os.makedirs(self.paths.run, exist_ok=True)
+        path = os.path.join(self.paths.run, f"mok-password.{os.getpid()}")
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(crypt[-1])
+        return path
+
+    def _verify(self, req: Request) -> None:
+        """The request variable must hold exactly what was asked for."""
+        blob = self.vars.read(req.var)
+        try:
+            got = set(parse_esl(blob or b""))
+        except ValueError:
+            got = set()
+        if got != req.expected():
+            what = f"{req.var} does not hold exactly the requested entries"
+            self._revoke(req, what)  # raises if the request stays
+            raise _err(f"{what}: request cancelled",
+                       "Checked: nothing is waiting for MokManager. Try again; if it happens "
+                       "again, report it.")
+
+    def _present(self, name: str) -> bool:
+        try:
+            return self.vars.read(name) is not None
+        except BeastNetError:
+            return True  # unreadable: assume it is still there
+
+    def _revoke(self, req: Request, why: str) -> bool:
+        """Cancel the request ``req`` wrote (its variable and the password hash).
+        False if there was none, True once reading them back shows both gone;
+        raises when either is still there, since MokManager would offer it."""
+        names = [req.var, AUTH_VAR[req.var]]
+        if not any(self._present(n) for n in names):
+            return False
+        mokx = ["--mokx"] if req.mokx else []
+        verb = "--revoke-delete" if req.delete else "--revoke-import"
+        cp = self.runner.run([self.mokutil, *mokx, verb], timeout=60, env=self._env())
+        left = [n for n in names if self._present(n)]
+        if not left:
+            return True
+        self.reporter.emit(f"{self.event} revoke-failed", f"var={req.var}", f"exit={cp.returncode}",
+                           f"left={','.join(left)}")
+        raise _err(f"{why}, and cancelling that request failed (mokutil exit code {cp.returncode}): "
+                   f"a request BeastBoot did not intend is still waiting ({', '.join(left)})",
+                   "Do not confirm it. On the next boot, at the blue \"Perform MOK management\" "
+                   "screen, choose \"Continue boot\" (or let it time out). To cancel it now: "
+                   f"Open a shell, run 'mokutil {' '.join(mokx + [verb])}', then open "
+                   f"\"{self.screen}\" again to check that nothing is waiting.")
+
+
+class TrustUbuntu(MokRequests):
+    """State, two-step planning and the mokutil requests."""
+
+    def __init__(self, paths: Paths, *, trust_dir: str | None = None, **kw) -> None:
+        super().__init__(paths, **kw)
+        self.trust_dir = trust_dir or os.path.join(paths.root, TRUST_DIR.lstrip("/"))
+
+    # -- reading ------------------------------------------------------------------
+    def status(self) -> Status:
+        files = load_trust(self.trust_dir)
+        problem = self._unavailable()
+        if problem:
+            st = Status(files, UNAVAILABLE, problem=problem)
             self._report(st)
             return st
         sb = self.vars.secure_boot()
@@ -599,7 +787,7 @@ class TrustUbuntu:
         mokx = self.vars.read_list("MokListXRT")
         trusted = _entries(mok, "MokListRT")
         revoked = _entries(mokx, "MokListXRT")
-        pending = [n for n in PENDING if self.vars.read(n) is not None]
+        pending = self.pending()
         ca = files.ca.sha256 in trusted
         missing = [c for c in files.revoked if c.sha256 not in revoked]
         missing_h = [h for h in files.revoked_hashes if h not in revoked]
@@ -664,117 +852,7 @@ class TrustUbuntu:
         problem = check_password(password, password if again is None else again)
         if problem:
             raise _err(f"the one-time password is not usable: {problem}")
-        req = self.plan(self.status(), step)
-        self.reporter.emit("trust request", f"step={req.step}", f"var={req.var}",
-                           f"certs={len(req.certs)}", f"hashes={len(req.hashes)}")
-        if self.dry_run:
-            self.say(f"[dry-run] would run mokutil for {req.var}: "
-                     + ", ".join([c.file for c in req.certs] + req.hashes))
-            return req
-        hash_file = self._hash_file(password)
-        try:
-            for argv in self.commands(req, hash_file):
-                cp = self.runner.run(argv, timeout=60, env=self._env())
-                if cp.returncode != 0:
-                    msg = (cp.stderr or cp.stdout).strip().splitlines()
-                    what = f"mokutil failed (exit code {cp.returncode}): {msg[-1] if msg else 'no output'}"
-                    # raises if a partial request stays behind
-                    cancelled = self._revoke(req, what)
-                    raise _err(what, ("The part it had stored was cancelled: nothing is waiting "
-                                      "for MokManager." if cancelled else "Nothing was requested.")
-                               + " The details are in /run/beastnet/commands.log (Open a shell).")
-        finally:
-            try:
-                os.unlink(hash_file)
-            except OSError:
-                pass
-        self._verify(req)
-        self.reporter.emit("trust requested", f"step={req.step}", f"var={req.var}")
-        return req
-
-    def commands(self, req: Request, hash_file: str) -> list[list[str]]:
-        # --ignore-keyring: Ubuntu's kernel has Canonical certificates built into its
-        # own keyring; that says nothing about MokList, so mokutil must not skip them.
-        mokx = ["--mokx"] if req.step == REVOCATIONS else []
-        out = []
-        if req.certs:
-            verb = "--delete" if req.step == DELETE else "--import"
-            out.append([self.mokutil, *mokx, "--hash-file", hash_file, "--ignore-keyring", verb,
-                        *[c.path for c in req.certs]])
-        for h in req.hashes:
-            out.append([self.mokutil, *mokx, "--hash-file", hash_file, "--import-hash", h])
-        return out
-
-    def _env(self) -> dict | None:
-        # libefivar's EFIVARFS_PATH: only when the efivars are not the real ones (tests).
-        if os.path.normpath(self.vars.dir) != DEFAULT_EFIVARS:
-            return {"EFIVARFS_PATH": self.vars.dir.rstrip("/") + "/"}
-        return None
-
-    def _hash_file(self, password: str) -> str:
-        """mokutil --generate-hash reads the password twice from stdin (no
-        terminal dialogue, the password never appears on a command line)."""
-        try:
-            cp = subprocess.run([self.mokutil, "--generate-hash"], input=f"{password}\n{password}\n",
-                                capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise _err(f"cannot run mokutil: {e}", "mokutil is part of the helper; is the stick "
-                       "complete?") from None
-        crypt = [ln.strip() for ln in cp.stdout.splitlines() if ln.strip().startswith("$")]
-        if cp.returncode != 0 or not crypt:
-            raise _err(f"mokutil could not hash the password (exit code {cp.returncode})")
-        os.makedirs(self.paths.run, exist_ok=True)
-        path = os.path.join(self.paths.run, f"mok-password.{os.getpid()}")
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="ascii") as f:
-            f.write(crypt[-1])
-        return path
-
-    def _verify(self, req: Request) -> None:
-        """The request variable must hold exactly what was asked for."""
-        blob = self.vars.read(req.var)
-        try:
-            got = set(parse_esl(blob or b""))
-        except ValueError:
-            got = set()
-        if got != req.expected():
-            what = f"{req.var} does not hold exactly the requested entries"
-            self._revoke(req, what)  # raises if the request stays
-            raise _err(f"{what}: request cancelled",
-                       "Checked: nothing is waiting for MokManager. Try again; if it happens "
-                       "again, report it.")
-
-    def _present(self, name: str) -> bool:
-        try:
-            return self.vars.read(name) is not None
-        except BeastNetError:
-            return True  # unreadable: assume it is still there
-
-    def _revoke(self, req: Request, why: str) -> bool:
-        """Cancel the request ``req`` wrote (its variable and the password hash).
-        False if there was none, True once reading them back shows both gone;
-        raises when either is still there, since MokManager would offer it."""
-        names = [req.var, AUTH_VAR[req.var]]
-        if not any(self._present(n) for n in names):
-            return False
-        mokx = ["--mokx"] if req.step == REVOCATIONS else []
-        verb = "--revoke-delete" if req.step == DELETE else "--revoke-import"
-        cp = self.runner.run([self.mokutil, *mokx, verb], timeout=60, env=self._env())
-        left = [n for n in names if self._present(n)]
-        if not left:
-            return True
-        self.reporter.emit("trust revoke-failed", f"var={req.var}", f"exit={cp.returncode}",
-                           f"left={','.join(left)}")
-        raise _err(f"{why}, and cancelling that request failed (mokutil exit code {cp.returncode}): "
-                   f"a request BeastBoot did not intend is still waiting ({', '.join(left)})",
-                   "Do not confirm it. On the next boot, at the blue \"Perform MOK management\" "
-                   "screen, choose \"Continue boot\" (or let it time out). To cancel it now: "
-                   f"Open a shell, run 'mokutil {' '.join(mokx + [verb])}', then open "
-                   "\"Trust Ubuntu's Secure Boot key\" again to check that nothing is waiting.")
+        return self._submit(self.plan(self.status(), step), password)
 
 
 # -- texts for the screens ----------------------------------------------------------
