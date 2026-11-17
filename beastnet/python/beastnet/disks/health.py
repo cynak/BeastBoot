@@ -118,22 +118,38 @@ def parse(disk_id: str, j: dict) -> Health:
                   temperature_c=temp if isinstance(temp, int) else None, raw=j)
 
 
-def read(ctx: Context, disk: Disk) -> Health:
-    """Ask smartctl (never runs a self-test) and emit `health ...`."""
-    j: dict = {}
-    missing = False
+def _smartctl(ctx: Context, disk: Disk, what: str, good) -> tuple[dict, bool]:
+    """smartctl's JSON for the first device type (USB bridges: SAT pass-through first) whose
+    answer ``good`` accepts; ({}, True) when smartctl is not installed."""
     for extra in _attempts(disk):
-        cp = ctx.system.runner.run(["smartctl", "--json", "-a", *extra, disk.path], timeout=60)
+        cp = ctx.system.runner.run(["smartctl", "--json", what, *extra, disk.path], timeout=60)
         if cp.returncode == 127:
-            missing = True
-            break
+            return {}, True
         try:
             cand = json.loads(cp.stdout or "{}")
         except ValueError:
             continue
-        if isinstance(cand, dict) and _has_data(cand):
-            j = cand
-            break
+        if isinstance(cand, dict) and good(cand):
+            return cand, False
+    return {}, False
+
+
+def drive_ids(ctx: Context, disk: Disk) -> dict[str, str]:
+    """The drive's own serial number and WWN as smartctl reads them (through a USB bridge by
+    SAT pass-through): unlike the serial a bridge reports, they differ between two drives in
+    identical enclosures. Empty values are left out; read-only (`smartctl -i`)."""
+    j, _missing = _smartctl(ctx, disk, "-i", lambda c: bool(c.get("serial_number") or c.get("wwn")))
+    w = j.get("wwn")
+    wwn = (f"{w.get('naa', '')}-{w.get('oui', '')}-{w.get('id', '')}" if isinstance(w, dict) else "")
+    out = {"drive.serial": str(j.get("serial_number") or "").strip(),
+           "drive.wwn": wwn,
+           "drive.model": " ".join(str(j.get(k) or "") for k in ("model_name", "firmware_version")).strip()}
+    return {k: v for k, v in out.items() if v}
+
+
+def read(ctx: Context, disk: Disk) -> Health:
+    """Ask smartctl (never runs a self-test) and emit `health ...`."""
+    j, missing = _smartctl(ctx, disk, "-a", _has_data)
     h = parse(disk.id, j)
     if missing:
         h.summary = "smartctl is not available."

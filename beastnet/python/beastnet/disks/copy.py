@@ -26,7 +26,7 @@ from ..cmdline import netboot
 from ..errors import BeastNetError
 from . import mapstore
 from .model import (SHARED_SERIAL, CopyKind, CopyPlan, CopyProgress, CopyResult, Disk, Inventory,
-                    Partition, Stack, Volume, VolumeKind)
+                    Partition, Stack, Transport, Volume, VolumeKind)
 
 IMAGE_FS = frozenset({"exfat", "ntfs", "ntfs3", "ext4", "xfs"})
 CONFIRM_LEN = 6
@@ -35,6 +35,15 @@ CHUNK = 4 * 1024 * 1024
 SET_NOTE = "one disk of a set, not a copy of the array"
 RAM_MAP_NOTE = ("Started over the network, without a BeastBoot drive: the progress file is kept in "
                 "memory, so a stopped copy resumes only until this computer restarts.")
+# the drive's own identity read through the bridge: differs between two drives in identical
+# enclosures, unlike the serial the bridge reports (docs/DISK_TOOLS.md s.1 rule 3)
+DISTINCT_IDS = ("drive.serial", "drive.wwn")
+LOOKALIKE_NOTE = ("Nothing this disk reports tells it apart from another disk of the same kind "
+                  "with the same serial number and size. BeastBoot notices if it is unplugged or "
+                  "swapped before the copy starts, but check that this is the right disk, and "
+                  "keep it plugged in until the copy has finished.")
+RESUME_SAMPLES = 64          # areas a resumed copy compares between source and target
+RESUME_SAMPLE = 64 * 1024    # bytes in each
 DUP_NOTE = ("The clone has the same disk and partition IDs as the source. "
             "Keep only one of the two disks attached when you boot.")
 
@@ -59,6 +68,8 @@ class DiskCopyPlan(CopyPlan):
     overwrite: bool = False
     restart: bool = False        # the user chose to start over: an untrusted saved mapfile is set aside
     target_fingerprint: str = ""  # Hooks.fingerprint of the target when planned, checked again before writing
+    target_ids: dict[str, str] = field(default_factory=dict)  # Hooks.identify when planned, checked again
+    target_distinct: bool = True  # False: nothing tells the target apart from a look-alike (LOOKALIKE_NOTE)
 
 
 class MapfileUntrusted(BeastNetError):
@@ -69,6 +80,19 @@ class MapfileUntrusted(BeastNetError):
         super().__init__(E.COPY, f"the saved progress of this copy ({mapfile}) is incomplete or damaged, "
                          f"so it cannot be trusted ({why})",
                          "Start the copy over: everything is read again. Nothing has been written yet.")
+        self.mapfile = mapfile
+
+
+class ResumeMismatch(MapfileUntrusted):
+    """The saved progress is intact, but the target does not hold what it says was copied
+    to it (another disk with the same serial and size, or written to since). Never resumed;
+    the copy can only start over, exactly as for a damaged map."""
+
+    def __init__(self, mapfile: str, why: str) -> None:
+        BeastNetError.__init__(self, E.COPY, f"the saved progress of this copy ({mapfile}) does not match "
+                               f"the target: {why}. It may be another disk with the same serial number and size",
+                               "Start the copy over onto this disk: everything is read again. "
+                               "Nothing has been written yet.")
         self.mapfile = mapfile
 
 
@@ -98,6 +122,16 @@ def _lazy_scan(ctx):
     except ImportError as e:
         raise BeastNetError(E.COPY, "the disk scanner is not available") from e
     return discover.scan(ctx)
+
+
+def _identify(ctx, disk: Disk) -> dict[str, str]:
+    """Everything beyond serial, WWN and size that can tell this disk from a look-alike
+    (discover.sysfs_ids, health.drive_ids). Read-only; nothing is written to the disk."""
+    try:
+        from . import discover, health
+    except ImportError as e:
+        raise BeastNetError(E.COPY, "the disk scanner is not available") from e
+    return {**discover.sysfs_ids(ctx.paths.sys, disk.id), **health.drive_ids(ctx, disk)}
 
 
 def _open_exclusive(path: str) -> int:
@@ -148,6 +182,7 @@ class Hooks:
     open_exclusive: Callable[[str], int] = _open_exclusive
     is_block: Callable[[str], bool] = _is_block
     fingerprint: Callable[[str], str] = _fingerprint
+    identify: Callable = _identify                      # (ctx, disk) -> dict[str, str]
     spawn: Callable = subprocess.Popen
     which: Callable[[str], str | None] = shutil.which
     statvfs: Callable = os.statvfs
@@ -620,6 +655,11 @@ def plan(ctx, inv: Inventory, kind, source: str, target: str, *, confirm: str | 
             and confirm.strip() != expected:
         _refuse("the typed confirmation does not match the target's serial number")
 
+    tids = h.identify(ctx, tdisk) if tdisk else {}
+    distinct = not tdisk or any(k in tids for k in DISTINCT_IDS) or \
+        (bool(tdisk.wwn) and tdisk.transport != Transport.USB)
+    if not distinct:
+        notes.append(LOOKALIKE_NOTE)
     sdisk = next((d for d in inv.disks if d.id in src_disks), None)
     sector = (tdisk.logical_sector if tdisk and kind == CopyKind.RESTORE
               else sdisk.logical_sector if sdisk else (tdisk.logical_sector if tdisk else 512)) or 512
@@ -631,6 +671,7 @@ def plan(ctx, inv: Inventory, kind, source: str, target: str, *, confirm: str | 
                      target_disk_id=tdisk.id if tdisk else "", target_is_partition=tpart is not None,
                      notes=notes, member_of_set=set_stack is not None, overwrite=overwrite,
                      target_fingerprint=h.fingerprint(dst_path) if tdisk else "",
+                     target_ids=tids, target_distinct=distinct,
                      confirmed=kind == CopyKind.IMAGE or (confirm is not None and confirm.strip() == expected))
     blk_out = kind != CopyKind.IMAGE
     blk_in = h.is_block(src_path)
@@ -730,6 +771,15 @@ def _reidentify(ctx, plan: DiskCopyPlan, h: Hooks) -> Disk:
         raise BeastNetError(E.DISK_REFUSED, "the target is now part of the source")
     if inv.serial_shared(disk.serial):
         raise BeastNetError(E.DISK_REFUSED, SHARED_SERIAL.format(disk.serial) + "; nothing was written")
+    now = h.identify(ctx, disk)
+    changed = sorted(k for k in set(now) | set(plan.target_ids) if now.get(k) != plan.target_ids.get(k))
+    if changed:
+        how = ("reports another drive behind its bridge" if any(k.startswith("drive.") for k in changed)
+               else "was unplugged or reconnected")
+        raise BeastNetError(E.DISK_CHANGED,
+                            f"{disk.id} {how} since the plan was made ({', '.join(changed)} changed): it may "
+                            f"be another disk with the same serial and size; nothing was written",
+                            "Make the plan again, and check that the right disk is plugged in.")
     if h.fingerprint(plan.target) != plan.target_fingerprint:
         raise BeastNetError(E.DISK_CHANGED,
                             f"{disk.id} does not hold what it held when the plan was made: it may be "
@@ -782,11 +832,15 @@ def run(ctx, plan: CopyPlan, on_progress: Callable[[CopyProgress], None] | None 
         # snapshots (mapstore). An untrusted saved map is never used.
         work = _work_map(ctx, plan)
         saved = mapstore.load(plan.mapfile, plan.size)
-        if saved.state == "untrusted":
+        # resuming skips what the map calls finished: only onto the disk that holds it
+        mismatch = _resume_mismatch(plan, saved.text, fd) if saved.state == "ok" and writes_device else ""
+        if saved.state == "untrusted" or mismatch:
             if not plan.restart:
-                raise MapfileUntrusted(plan.mapfile, saved.why)
+                raise ResumeMismatch(plan.mapfile, mismatch) if mismatch else \
+                    MapfileUntrusted(plan.mapfile, saved.why)
             _set_aside(plan.mapfile)
-            notes.append("The saved progress could not be trusted; the copy started over.")
+            notes.append("The saved progress could not be used for this disk; the copy started over."
+                         if mismatch else "The saved progress could not be trusted; the copy started over.")
             saved = mapstore.Loaded("absent")
         for f in (work, work + ".log"):
             if os.path.exists(f):
@@ -910,6 +964,55 @@ def run(ctx, plan: CopyPlan, on_progress: Callable[[CopyProgress], None] | None 
                 h.relock(ctx)
             except Exception:  # never hide the real error behind a guard failure
                 pass
+
+
+def _resume_samples(blocks: list[tuple[int, int, str]]) -> list[tuple[int, int]]:
+    """(offset, length) of up to RESUME_SAMPLES areas spread evenly over the finished ("+")
+    blocks of a map, the first and the last finished bytes included."""
+    done = [(p, n) for p, n, st in blocks if st == "+"]
+    total = sum(n for _p, n in done)
+    if not total:
+        return []
+    marks = sorted({min(total - 1, k * total // RESUME_SAMPLES) for k in range(RESUME_SAMPLES)}
+                   | {max(0, total - RESUME_SAMPLE)})
+    out, base, i = [], 0, 0
+    for m in marks:
+        while m >= base + done[i][1]:
+            base += done[i][1]
+            i += 1
+        p, n = done[i]
+        off = p + (m - base)
+        out.append((off, min(RESUME_SAMPLE, p + n - off)))
+    return out
+
+
+def _resume_mismatch(plan: DiskCopyPlan, text: str, target_fd: int | None) -> str:
+    """"" when the target holds the source's bytes in a sample of the areas the saved map
+    calls finished (and at least one of them is not all zeros); otherwise why not. A
+    look-alike (same serial and size) holds something else there, a blank one zeros."""
+    samples = _resume_samples(mapstore.parse_strict(text, plan.size) or [])
+    if not samples:
+        return ""
+    if target_fd is None:
+        return "the target is not open"
+    _drop_cache(target_fd)
+    evidence = 0
+    with open(plan.source, "rb", buffering=0) as src:
+        for off, n in samples:
+            try:
+                want = os.pread(src.fileno(), n, off)
+            except OSError:
+                continue  # an area of a failing source that cannot be read again proves nothing
+            try:
+                got = os.pread(target_fd, n, off)
+            except OSError as e:
+                return f"the target cannot be read ({e.strerror})"
+            if got != want:
+                return f"the target does not hold what was already copied (at byte {off})"
+            evidence += bool(want.strip(b"\0"))
+    if not evidence:
+        return "the areas already copied hold only zeros, so they cannot show which disk they were written to"
+    return ""
 
 
 def _work_map(ctx, plan: DiskCopyPlan) -> str:

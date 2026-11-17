@@ -79,3 +79,20 @@ def test_no_smartctl(tmp_path):
     e = Env(tmp_path)
     h = health.read(e.ctx, mkdisk())
     assert h.status == HealthStatus.UNKNOWN and "not available" in h.summary
+
+
+def test_drive_ids_through_the_bridge(tmp_path):
+    e = Env(tmp_path)
+    j = {"serial_number": "WD-WCC4E1234567", "wwn": {"naa": 5, "oui": 5358, "id": 123},
+         "model_name": "WDC WD40EFRX", "firmware_version": "82.00A82"}
+    e.runner.on("smartctl", lambda argv, env, inp: cp(0, json.dumps(j)) if "sat" in argv else cp(1, "{}"))
+    ids = health.drive_ids(e.ctx, mkdisk(Transport.USB))
+    assert ids == {"drive.serial": "WD-WCC4E1234567", "drive.wwn": "5-5358-123",
+                   "drive.model": "WDC WD40EFRX 82.00A82"}
+    assert e.runner.calls[0][:3] == ["smartctl", "--json", "-i"]
+
+
+def test_drive_ids_empty_without_smart(tmp_path):
+    e = Env(tmp_path)
+    e.runner.on("smartctl", cp(1, "{}"))
+    assert health.drive_ids(e.ctx, mkdisk(Transport.USB)) == {}

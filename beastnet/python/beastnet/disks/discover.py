@@ -6,6 +6,7 @@ cache, no udev) and a read of /proc/mounts. Stacks are found by probe.py.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 
@@ -90,13 +91,8 @@ def _vpd_serial(path: str) -> str:
 def _usb_serial(sys_root: str, name: str) -> str:
     """iSerial of the USB device a disk sits on (usb-storage/UAS skip the SCSI VPD pages, so a
     USB disk has no serial in /sys/block otherwise): the nearest ancestor with idVendor."""
-    root = os.path.realpath(sys_root)
-    dev = os.path.realpath(os.path.join(sys_root, "block", name, "device"))
-    while dev.startswith(root + os.sep) and dev != root:
-        if os.path.exists(os.path.join(dev, "idVendor")):
-            return read_text(os.path.join(dev, "serial"))
-        dev = os.path.dirname(dev)
-    return ""
+    dev = _usb_device_dir(sys_root, name)
+    return read_text(os.path.join(dev, "serial")) if dev else ""
 
 
 def serial_of(sys_root: str, name: str) -> str:
@@ -128,6 +124,54 @@ def serial_of(sys_root: str, name: str) -> str:
         except OSError:
             pass
     return ""
+
+
+def _usb_device_dir(sys_root: str, name: str) -> str:
+    """The sysfs directory of the USB device a disk sits on (nearest ancestor with idVendor), or ""."""
+    root = os.path.realpath(sys_root)
+    dev = os.path.realpath(os.path.join(sys_root, "block", name, "device"))
+    while dev.startswith(root + os.sep) and dev != root:
+        if os.path.exists(os.path.join(dev, "idVendor")):
+            return dev
+        dev = os.path.dirname(dev)
+    return ""
+
+
+def _short_hash(path: str) -> str:
+    try:
+        with open(path, "rb") as f:
+            data = f.read(4096)
+    except OSError:
+        return ""
+    return hashlib.sha256(data).hexdigest()[:16] if data.strip(b"\0") else ""
+
+
+def sysfs_ids(sys_root: str, name: str) -> dict[str, str]:
+    """What sysfs says about a disk beyond its serial, WWN and size, for telling apart two
+    disks that report the same serial and size (docs/DISK_TOOLS.md s.1 rule 3). Read-only.
+
+    ``attach.*`` change whenever the disk is unplugged and plugged in again, even into the
+    same port (block-device sequence number, SCSI host and USB device numbers, port path);
+    ``bridge.*`` are the USB bridge's descriptors; ``drive.vpd*`` the SCSI VPD identity
+    pages (unit serial, device identification) as the device answers them. Empty values
+    are left out."""
+    base = os.path.join(sys_root, "block", name)
+    root = os.path.realpath(sys_root)
+    out = {
+        "attach.diskseq": read_text(os.path.join(base, "diskseq")),
+        "drive.vpd80": _short_hash(os.path.join(base, "device", "vpd_pg80")),
+        "drive.vpd83": _short_hash(os.path.join(base, "device", "vpd_pg83")),
+    }
+    dev = os.path.join(base, "device")
+    if os.path.exists(dev):
+        out["attach.sysfs"] = os.path.relpath(os.path.realpath(dev), root)
+    usb = _usb_device_dir(sys_root, name)
+    if usb:
+        r = lambda f: read_text(os.path.join(usb, f))  # noqa: E731
+        out["attach.usb"] = f"port={os.path.basename(usb)} bus={r('busnum')} dev={r('devnum')}"
+        out["bridge.usb"] = " ".join(x for x in (f"{r('idVendor')}:{r('idProduct')}", r("bcdDevice"),
+                                                   r("manufacturer"), r("product"), r("serial")) if x)
+    return {k: v for k, v in out.items() if v}
 
 
 def wwn_of(sys_root: str, name: str) -> str:
