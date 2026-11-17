@@ -1420,6 +1420,7 @@ class App:
                 f"windowing {self.ws}, theme {self.theme.name}, "
                 f"scaling {float(root.tk.call('tk', 'scaling')):.2f}, "
                 f"window {root.winfo_width()}x{root.winfo_height()}, "
+                f"screen {root.winfo_screenwidth()}x{root.winfo_screenheight()}, "
                 f"boot files: {self.c.dist.path or 'not found'}, "
                 f"firmware packs: {len(self.fw.catalog.packs) if self.fw.catalog else 'none'}")
         print(info)
@@ -1432,6 +1433,21 @@ class App:
 # ---------------------------------------------------------------------------
 
 
+def apply_scale(root: tk.Tk, factor: float) -> None:
+    """Set the display scaling to FACTOR (1.0 = 96 dpi) and keep it.
+
+    Aqua Tk recomputes the screen size in millimetres, so the scaling falls back to its
+    default, when macOS announces a screen change (a virtual display being set up on a
+    CI runner). That notice is handled in the first event loop pass: let it arrive,
+    then set the scaling again, before any font or size depends on it."""
+    dpi = factor * 96 / 72
+    root.tk.call("tk", "scaling", dpi)
+    set_to = float(root.tk.call("tk", "scaling"))
+    root.update()
+    if abs(float(root.tk.call("tk", "scaling")) - set_to) > 0.001:
+        root.tk.call("tk", "scaling", dpi)
+
+
 def run(args) -> int:
     enable_windows_dpi_awareness()
     try:
@@ -1440,7 +1456,7 @@ def run(args) -> int:
         print(f"beast-boot: error: cannot open a window: {e}", file=sys.stderr)
         return 1
     if args.scale:
-        root.tk.call("tk", "scaling", args.scale * 96 / 72)
+        apply_scale(root, args.scale)
     dist = distinfo.find_dist(args.dist)
     if args.demo:
         from . import demo
