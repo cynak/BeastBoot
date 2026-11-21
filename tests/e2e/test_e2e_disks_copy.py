@@ -347,6 +347,39 @@ def test_clone_stop_and_resume(manifest, dt_drive, vm_factory, features, workdir
     repaired_stick(vm, boot)
 
 
+LOOKALIKE_SERIAL = "0123456789ABCDEF"   # what many USB bridges report for every disk
+
+
+def test_clone_stop_then_look_alike_is_never_resumed(manifest, dt_drive, vm_factory, features, workdir):
+    """Two USB disks with the same serial and size (identical enclosures). A clone onto the
+    first is stopped by a power cut; the second takes its place and the same copy runs
+    again: the saved map matches the source, not this disk, so the plan stops with
+    `error copy ... does not match the target` before anything is written; with
+    "restart": true the copy starts over onto it (docs/DISK_TOOLS.md s.1 rule 3)."""
+    need(features, "discover", "copy")
+    size = 192 * MIB
+    src = dk.random_disk(workdir / "source.img", size, "BBRND002", "lookalike-clone")
+    first = patterned_target(workdir / "first.img", size, LOOKALIKE_SERIAL, transport="usb")
+    second = patterned_target(workdir / "second.img", size, LOOKALIKE_SERIAL, transport="usb")
+    step = {"op": "clone", "source": src.serial, "target": LOOKALIKE_SERIAL, "confirm": dk.confirm(LOOKALIKE_SERIAL)}
+    src.throttle_bps = 2 * MIB
+    with dk.gate([src]):
+        run_until_progress(vm_factory, dt_drive, [src, first], [step], fraction=0.4, min_s=75, total=size)
+        assert len(dk.stick_mapfiles(dt_drive)) == 1, "no mapfile on the stick after the power cut"
+        src.throttle_bps = 0
+        first_after = dk.sha256_file(first.path)
+        before = dk.sha256_file(second.path)
+        vm, boot = run_plan(vm_factory, dt_drive, [src, second], [step])
+        errs = dk.errors(vm, boot.boot_end)
+        assert errs and errs[0].startswith("error copy") and "does not match the target" in errs[0], errs
+        assert not dk.events(vm, "copy start", boot.boot_end)
+        assert dk.sha256_file(second.path) == before, "the look-alike was written from the other disk's map"
+        vm, boot = run_plan(vm_factory, dt_drive, [src, second], [{**step, "restart": True}])
+    copy_ok(vm, boot, ["clone"])
+    assert dk.sha256_file(second.path) == dk.sha256_file(src.path)
+    assert dk.sha256_file(first.path) == first_after, "the first disk was touched while detached"
+
+
 # ---------------------------------------------------------------------------
 # Rescue: real ddrescue, real read errors (QEMU blkdebug on the source)
 # ---------------------------------------------------------------------------

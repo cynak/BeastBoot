@@ -97,3 +97,24 @@ def test_blkid_is_asked_with_low_level_probe_only(env):
     for call in env.runner.ran("blkid"):
         assert call[:4] == ["blkid", "-p", "-o", "export"]
     assert not [c for c in env.runner.calls if c[0] not in ("blkid", "mdadm", "lvm", "zpool", "ldmtool")]
+
+
+def test_sysfs_ids_tell_a_re_plugged_look_alike_apart(tmp_path):
+    """Two identical USB enclosures: same serial, size and descriptors; what differs is
+    where and when each was attached (docs/DISK_TOOLS.md s.1 rule 3)."""
+    e = Env(tmp_path)
+    real = e.add_disk("sdb", 64, transport="usb", serial="0123456789ABCDEF")
+    usb = real.split("/1-2:1.0/")[0]
+    for f, v in {"idVendor": "152d", "idProduct": "0578", "bcdDevice": "0508", "product": "USB Bridge",
+                 "serial": "0123456789ABCDEF", "busnum": "1", "devnum": "4"}.items():
+        e.write(os.path.join(usb, f), v + "\n")
+    e.write(os.path.join(real, "diskseq"), "9\n")
+    e.write(os.path.join(real, "device", "vpd_pg83"), b"\0\x83\0\x04abcd")
+    ids = discover.sysfs_ids(e.paths.sys, "sdb")
+    assert ids["attach.diskseq"] == "9" and ids["attach.usb"] == "port=1-2 bus=1 dev=4"
+    assert ids["bridge.usb"] == "152d:0578 0508 USB Bridge 0123456789ABCDEF"
+    assert "1-2:1.0/host6" in ids["attach.sysfs"] and len(ids["drive.vpd83"]) == 16
+    assert "drive.vpd80" not in ids                                 # empty values are left out
+    e.write(os.path.join(usb, "devnum"), "5\n")                     # unplugged and plugged in again
+    assert discover.sysfs_ids(e.paths.sys, "sdb")["attach.usb"] != ids["attach.usb"]
+    assert discover.serial_of(e.paths.sys, "sdb") == "0123456789ABCDEF"

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from .cmdline import netboot
 from .disks.model import (Candidate, CopyKind, CopyPlan, CopyProgress, CopyResult, Disk, Health,
                           HealthStatus, Stack, StackKind, Support, Volume)
-from .disks.copy import MapfileUntrusted
+from .disks.copy import LOOKALIKE_NOTE, MapfileUntrusted
 from .disks.session import LEVELS, DiskSession
 from .download import Progress, human_size
 from .errors import BeastNetError
@@ -614,19 +614,22 @@ class DiskScreens:
             mark = getattr(self.ui, "write_plan", None)  # optional UI method (add-ons): what is written
             if mark is not None:
                 mark(kind.value, plan, target, self.s.inv)
-            plan = self.confirm(kind, source, target, member_of_set)
+            plan = self.confirm(kind, source, target, member_of_set,
+                                lookalike=not getattr(plan, "target_distinct", True))
             if plan is None:
                 return
         self.run_copy(plan, shown or plan.target)
 
     def confirm(self, kind: CopyKind, source: str, target: Disk,
-                member_of_set: bool = False) -> CopyPlan | None:
+                member_of_set: bool = False, lookalike: bool = False) -> CopyPlan | None:
         error = ""
+        # nothing tells the target apart from a disk with the same serial and size: say so
+        extra = f"\n\n{LOOKALIKE_NOTE}" if lookalike else ""
         while True:
             v = self.ui.form(CONFIRM_ERASE,
                              f"Everything on {disk_label(target)} (serial {target.serial}) is "
                              "overwritten. Type the last 6 characters of its serial number "
-                             "(the whole serial if another disk's ends the same).",
+                             "(the whole serial if another disk's ends the same)." + extra,
                              [Field("serial", "Serial (last 6)")], error=error)
             if not v:
                 return None

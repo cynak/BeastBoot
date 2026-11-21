@@ -39,6 +39,46 @@ This file is the contract between the parts built in parallel. Code:
    A serial that two attached disks report (many USB bridges report a fixed
    one) names neither: no source, target or image disk can be given by it,
    and neither disk can be written until one is unplugged.
+   **Look-alikes** (0.5.1): two *blank* disks with the same serial and size
+   hash the same, so the plan also records what else tells the target apart,
+   all read without writing to it (`copy.Hooks.identify`:
+   `discover.sysfs_ids` and `health.drive_ids`), and the pre-write check
+   compares every value again:
+   - `attach.*`: the block-device sequence number (`diskseq`), the sysfs
+     device path (port path and SCSI host) and the USB port, bus and device
+     number. They change whenever a disk is unplugged and plugged in again,
+     even into the same port, so a swap between plan and write is always
+     noticed (`disk-changed`, "was unplugged or reconnected"; make the plan
+     again).
+   - `drive.*`: the drive's own serial and WWN read by `smartctl -i` (through
+     a USB bridge by SAT pass-through) and hashes of the SCSI VPD pages 0x80
+     and 0x83. They differ between two drives in identical enclosures and do
+     not change on a re-plug.
+   - `bridge.*`: the USB bridge's descriptors (vendor:product, bcdDevice,
+     names, iSerial): the same on identical enclosures, kept for the record.
+   A value that can no longer be read counts as changed. When neither the
+   drive's own serial or WWN can be read nor (outside USB) a WWN is
+   reported, nothing tells the target apart from a look-alike once it has
+   been re-plugged: the plan screen and the typed confirmation say so
+   (`copy.LOOKALIKE_NOTE`); the VPD pages are compared but not trusted for
+   this, as many bridges make them up.
+   **Resuming** onto a look-alike: the saved progress is found by source,
+   target path and serial, which a look-alike shares, so before a stopped
+   clone or restore resumes, `copy._resume_mismatch` reads 64 areas of 64 KiB
+   spread over what the map calls finished (the first and last finished
+   bytes included) from source and target and compares them. Any difference,
+   an unreadable target, or only zeros in every area (a blank look-alike would
+   match) and the copy is not resumed: it stops with `copy` ("does not match
+   the target"), nothing written, and offers "Start over" exactly as for a
+   damaged map (`ResumeMismatch` is a `MapfileUntrusted`; the map is set
+   aside as `.untrusted`). Areas the source can no longer read are skipped.
+   Why a sample check and not a marker: a marker would have to be written to
+   the target outside the copied range (there is none on an equal-size
+   target) or recorded from identities that change on a legitimate re-plug
+   (power-cycling a hanging disk and resuming is the documented way out);
+   the sample proves what matters, that the finished areas hold the
+   source's data, on any disk, and also catches a target written to by
+   something else since the stop. It costs 4 MiB of reads on each side.
 4. **Refusals** (`disk-refused`, reason shown): the BeastBoot stick itself;
    the source or any member of the source stack; a disk holding the image,
    mapfile or hash list; a disk with a mounted filesystem or an active
@@ -238,6 +278,12 @@ make_writable, relock, open_exclusive, spawn, ...) for tests.
     for a clone and for a rescue. The second run checks the stick's FAT, continues from
     the mapfile and ends with the same result as an uninterrupted copy. A stop without a
     power cut has no QEMU test: script mode has no stop.
+  - Look-alikes: a clone onto a USB disk with a bridge-style fixed serial is stopped by a
+    power cut, an equal-size USB disk with the same serial takes its place, and the same
+    plan is refused before anything is written ("does not match the target"); with
+    `"restart": true` it starts over onto it. A swap between plan and write needs a
+    hot-unplug inside one run and is covered by unit tests only
+    (`beastnet/tests/test_disks_serial_dups.py`, both swaps).
 - **Firmware modes.** Every test above boots the helper under UEFI. A chosen set also runs
   under legacy BIOS and under UEFI with Secure Boot (shim, the signed GRUB, the signed helper
   kernel in lockdown, `beastnet.sb=1`): the scan; detection, read-only assembly and imaging
