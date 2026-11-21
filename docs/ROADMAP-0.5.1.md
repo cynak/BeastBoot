@@ -1,5 +1,17 @@
 # 0.5.1 roadmap
 
+## Status (2026-11-21)
+
+| Part | State |
+|---|---|
+| A. Look-alike disks | merged into dev; unit tests and Disk tools e2e (94, incl. the look-alike resume test) pass |
+| B. Certificates from the helper | merged into dev; removes the 0.4.x release certificate (SHA-256 294bd966...260a); MokManager steps still to check on real hardware |
+| C. Runner-dependent tests | on feature/0.5.1-runner-tests; passes on Linux under Xvfb (devtools/e2e-on-kvm-host.sh gui); the macOS skip paths still need a macOS run |
+| D. Vulnerability remediation | merged into dev; see section D |
+
+Found while testing C: `test_small_screens_cut_nothing[1920-1080-2.0-*]` fails on dev
+with Ubuntu's python3-tk under Xvfb ("only 2 drive cards visible"); not caused by C.
+
 ## A. Look-alike disks
 
 Two gaps left by the shared-serial fix of 0.5.0 (docs/DISK_TOOLS.md s.1 rule 3:
