@@ -17,7 +17,7 @@ ${kind} ${tag}. Download the package for your system, unpack it and start **Beas
 - **Disk tools.** Stop and resume after a power cut, md arrays with 0.90, 1.0
   and 1.1 metadata, and runs under legacy BIOS and Secure Boot. Two disks that report the same
   serial number are refused until only one is attached (docs/DISK_TOOLS.md).
-- **Network helper kernel** 7.3.0-10.10.
+- **Network helper kernel** 7.3.0-11.12.
 - Releases are signed in a separate build job that sees only the signing keys (docs/RELEASING.md).
 
 ### Secure Boot certificate

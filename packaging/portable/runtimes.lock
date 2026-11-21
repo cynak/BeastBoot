@@ -3,28 +3,28 @@
   "schema": 1,
   "project": "python-build-standalone",
   "project_url": "https://github.com/astral-sh/python-build-standalone",
-  "release": "20261026",
+  "release": "20261110",
   "python": "3.15.2",
   "targets": {
     "linux-x86_64": {
-      "asset": "cpython-3.15.2+20261026-x86_64-unknown-linux-gnu-install_only.tar.gz",
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.15.2%2B20261026-x86_64-unknown-linux-gnu-install_only.tar.gz",
-      "sha256": "08d4ae9024a7cfbd3b70e559241afa2571cd3208d7bd5f96f88e0080dd4092aa"
+      "asset": "cpython-3.15.2+20261110-x86_64-unknown-linux-gnu-install_only.tar.gz",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.15.2%2B20261110-x86_64-unknown-linux-gnu-install_only.tar.gz",
+      "sha256": "182e7adf7e4f0e32dafac5143f00d466afd20eef45918ea170f78884e503ac18"
     },
     "windows-x86_64": {
-      "asset": "cpython-3.15.2+20261026-x86_64-pc-windows-msvc-install_only.tar.gz",
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.15.2%2B20261026-x86_64-pc-windows-msvc-install_only.tar.gz",
-      "sha256": "17769f04c4c8c228e9fb838a37d92f6a6401b170c5cd27fb3073f233f73bb2f9"
+      "asset": "cpython-3.15.2+20261110-x86_64-pc-windows-msvc-install_only.tar.gz",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.15.2%2B20261110-x86_64-pc-windows-msvc-install_only.tar.gz",
+      "sha256": "a0e4e14d152efbd2a66e4873efe0b4ab42e1ee759441dbc23af034236d7a09cd"
     },
     "macos-x86_64": {
-      "asset": "cpython-3.15.2+20261026-x86_64-apple-darwin-install_only.tar.gz",
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.15.2%2B20261026-x86_64-apple-darwin-install_only.tar.gz",
-      "sha256": "c09fb50147ca9743a6d21e765d6243d8a21da04aed2d83b74f5a5c164d8d85bc"
+      "asset": "cpython-3.15.2+20261110-x86_64-apple-darwin-install_only.tar.gz",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.15.2%2B20261110-x86_64-apple-darwin-install_only.tar.gz",
+      "sha256": "b9cff41dd36566bece864959f0104e6ddc233dfd4d92b3a9ccbb12d6eff38a7b"
     },
     "macos-arm64": {
-      "asset": "cpython-3.15.2+20261026-aarch64-apple-darwin-install_only.tar.gz",
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.15.2%2B20261026-aarch64-apple-darwin-install_only.tar.gz",
-      "sha256": "285a6b924713bec9c1cdf442ba5ebfbafbab070060b34d607c30546b758e64a6"
+      "asset": "cpython-3.15.2+20261110-aarch64-apple-darwin-install_only.tar.gz",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.15.2%2B20261110-aarch64-apple-darwin-install_only.tar.gz",
+      "sha256": "6767ca67fdcfa3a966b6fb77fc3d4dd4020063fce27ac1e9425fab653195cbab"
     }
   }
 }

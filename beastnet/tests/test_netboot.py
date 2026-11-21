@@ -46,6 +46,11 @@ def test_init_mounts_ram_instead_of_the_stick():
     assert subprocess.run(["sh", "-n", INIT]).returncode == 0
 
 
+def test_init_turns_io_uring_off():
+    text = open(INIT, encoding="utf-8").read()
+    assert "echo 2 >/proc/sys/kernel/io_uring_disabled" in text
+
+
 # -- copies: the ddrescue mapfile ---------------------------------------------------------
 def _ram_data(env):  # noqa: F811
     """The data partition is not on a disk (RAM), as on a network boot."""

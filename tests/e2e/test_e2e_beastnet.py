@@ -313,6 +313,11 @@ def test_firmware_pack_loaded(bn_drive, vm_factory, request):
     m = vm.wait_for(r"fw-rc=(\d+)\n", timeout=30, after=mark)
     assert m.group(1) == "0", vm.text()[-800:]
     assert FW_CONTENT.decode().strip() in vm.text()[-2000:]
+    # the same shell: init turned io_uring off (sbom/vex.openvex.json)
+    mark = vm.mark()
+    vm.send("echo uring=$(cat /proc/sys/kernel/io_uring_disabled)\r")
+    m = vm.wait_for(r"uring=(\d+)\n", timeout=30, after=mark)
+    assert m.group(1) == "2", vm.text()[-800:]
 
 
 # ---------------------------------------------------------------------------

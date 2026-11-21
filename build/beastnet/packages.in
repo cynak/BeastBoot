@@ -12,8 +12,8 @@
 # index), resolves the libraries and rewrites packages.lock with every .deb's
 # SHA-256. The build itself only ever uses packages.lock.
 
-linux-image-7.3.0-10-generic=7.3.0-10.10         kernel   suite=stonking
-linux-modules-7.3.0-10-generic=7.3.0-10.10       modules  suite=stonking
+linux-image-7.3.0-11-generic=7.3.0-11.12         kernel   suite=stonking
+linux-modules-7.3.0-11-generic=7.3.0-11.12       modules  suite=stonking
 busybox=1:1.38.0-3ubuntu4                      tool  suite=stonking  # dynamic: uses the locked libc6 (busybox-static embeds its own glibc copy); 1.38.0-3 fixes the ash CVE-2026-38754/38755
 kmod=34.2-2ubuntu2                             tool
 wpasupplicant=2:2.11-0ubuntu5                  tool
