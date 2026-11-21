@@ -179,6 +179,9 @@ mount_ram() {
 }
 
 [ -w /proc/sys/kernel/hotplug ] && echo /sbin/mdev >/proc/sys/kernel/hotplug
+# Nothing on the helper uses io_uring (no liburing; Python, busybox and the tools use plain
+# syscalls): turn it off for every process, so its bugs are not reachable (sbom/vex.openvex.json).
+[ -w /proc/sys/kernel/io_uring_disabled ] && echo 2 >/proc/sys/kernel/io_uring_disabled
 coldplug
 if [ "$NETBOOT" = 1 ]; then
 	until mount_ram; do shell; done

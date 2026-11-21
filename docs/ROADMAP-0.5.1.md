@@ -71,10 +71,16 @@ shipped components and 426 medium and 131 low in build tooling.
 - Portable packages: python-build-standalone 20261026 -> 20261110 (CPython
   3.15.2 unchanged; expat 2.10.0, zlib 1.4, libX11 1.8.14). Done on
   `security/0.5.1-vulns`; all four packages build and verify.
-- Re-lock beast-net (`build/beastnet/lock.py`) and the build image pins
-  (`build/Containerfile`) to current Ubuntu security updates, rebuild, rescan
-  (`make vulns`), and regenerate `sbom/vex.kernel.openvex.json`.
-- Triage every critical or high finding the new scan shows; close as many
-  medium and low ones as the re-lock allows; publish the 0.5.1 SBOM and report.
+- Re-locked on 2026-11-21: every beast-net package and build-image pin was
+  already the newest in release/-updates/-security except the helper kernel,
+  now 7.3.0-11.12 (was 7.3.0-10.10); `sbom/vex.kernel.openvex.json` regenerated.
+  Scan after: no critical; build tooling medium 426 -> 80, low 131 -> 16;
+  shipped medium 248 -> 178. Helper, unit (650), beast-net e2e (18) and
+  Disk tools e2e (93) pass on the new kernel.
+- Four new kernel CVEs with no Ubuntu fix yet, triaged in `sbom/vex.openvex.json`:
+  CVE-2026-99231 (io_uring; the helper's init now turns io_uring off) and
+  CVE-2026-99284 (skb_zerocopy; its callers are not shipped) not affected;
+  CVE-2026-99288 (TCP) and CVE-2026-99311 (UDF) affected. Before the release:
+  take the first Ubuntu 26.10 kernel that fixes the last two, if there is one.
 - CI: generate the SBOM for the CI `dist/` instead of `--no-sbom`
   (`.github/workflows/ci.yml` TODO).

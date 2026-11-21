@@ -3,8 +3,8 @@
   "@id": "https://beast-boot.invalid/vex/beast-boot-vex",
   "author": "beast-boot maintainers",
   "role": "Document Creator",
-  "timestamp": "2026-10-27T00:00:00Z",
-  "version": 5,
+  "timestamp": "2026-11-21T00:00:00Z",
+  "version": 6,
   "tooling": "hand-maintained; see .claude/skills/sbom-vuln/references/remediation.md",
   "statements": [
     {
@@ -948,6 +948,92 @@
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The only users of grub_crypto_memcmp (grub-core/lib/crypto.c) are the password, password_pbkdf2, legacycfg, hashsum and zfscrypt modules. None is in build/modules-efi.lst or its moddep.lst closure, so grubx64.efi never calls the function (crypto.mod itself is in the closure through normal, but nothing calls the compare). On BIOS the modules are on the drive but the menu loads only the fixed list in grub/beast/main.cfg and lib.cfg, none of them, and beast-boot sets no GRUB password. The 2.14 implementation is also the branch-free accumulate-and-extract-sign-bit compare. No upstream fix commit exists (CVE only references savannah bug 66603; Ubuntu lists grub2 as not-affected).",
       "timestamp": "2026-10-27T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-99231"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/beast-boot@0.5.0",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/ubuntu/linux@7.3.0-11.12?arch=source&distro=ubuntu-26.10"
+            },
+            {
+              "@id": "pkg:deb/ubuntu/linux-modules-7.3.0-11-generic@7.3.0-11.12?arch=amd64&distro=ubuntu-26.10&upstream=linux"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "inline_mitigations_already_exist",
+      "impact_statement": "io_uring/waitid.c is built into the helper kernel (CONFIG_IO_URING=y), but the helper's init turns io_uring off for every process before anything else runs: beastnet/rootfs/init writes 2 to /proc/sys/kernel/io_uring_disabled, so io_uring_setup() fails with EPERM and no request can reach io_waitid_wait(). Nothing shipped uses io_uring (no liburing in build/beastnet/packages.lock). Checked by beastnet/tests/test_netboot.py::test_init_turns_io_uring_off and, in the running helper, tests/e2e/test_e2e_beastnet.py::test_firmware_pack_loaded.",
+      "timestamp": "2026-11-21T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-99284"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/beast-boot@0.5.0",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/ubuntu/linux@7.3.0-11.12?arch=source&distro=ubuntu-26.10"
+            },
+            {
+              "@id": "pkg:deb/ubuntu/linux-modules-7.3.0-11-generic@7.3.0-11.12?arch=amd64&distro=ubuntu-26.10&upstream=linux"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The bug is in skb_zerocopy() (net/core/skbuff.c, built in), which loses the shared-frag marker that ESP input relies on. In the 7.3.0 source and Ubuntu's 7.3.0-11.12 diff its only callers are net/netfilter/nfnetlink_queue.c and net/openvswitch/datapath.c (CONFIG_NETFILTER_NETLINK_QUEUE=m, CONFIG_OPENVSWITCH=m), and the in-place writer is ESP input (CONFIG_INET_ESP=m, CONFIG_INET6_ESP=m). None of these modules is in build/beastnet/modules.list, so the initramfs cannot load them and the function is never called.",
+      "timestamp": "2026-11-21T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-99288"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/beast-boot@0.5.0",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/ubuntu/linux@7.3.0-11.12?arch=source&distro=ubuntu-26.10"
+            },
+            {
+              "@id": "pkg:deb/ubuntu/linux-modules-7.3.0-11-generic@7.3.0-11.12?arch=amd64&distro=ubuntu-26.10&upstream=linux"
+            }
+          ]
+        }
+      ],
+      "status": "affected",
+      "action_statement": "TCP established lookups (net/ipv4/inet_connection_sock.c, inet_hashtables.c, tcp_input.c, built in) are used whenever the helper downloads over TCP. The helper listens on no port, so only a server or network path it connects to can race the lookup; impact is a use-after-free in a single-user live helper with no stored secrets beyond the session. Ubuntu's tracker: stonking needed (upstream fixed in 7.3.2 and 7.4-rc1). Follow-up: move build/beastnet/packages.in to the first Ubuntu 26.10 kernel that has the fix (it appears in the stonking-updates or -security index), run devtools/e2e-on-kvm-host.sh lock, helper and kernelvex, and drop this statement.",
+      "timestamp": "2026-11-21T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-99311"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/beast-boot@0.5.0",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/ubuntu/linux@7.3.0-11.12?arch=source&distro=ubuntu-26.10"
+            },
+            {
+              "@id": "pkg:deb/ubuntu/linux-modules-7.3.0-11-generic@7.3.0-11.12?arch=amd64&distro=ubuntu-26.10&upstream=linux"
+            }
+          ]
+        }
+      ],
+      "status": "affected",
+      "action_statement": "udf.ko ships for Disk tools (build/beastnet/modules.list), which mount a filesystem only on a disk the user picks (beastnet/python/beastnet/disks/reconstruct.py, fsrepair.py). A crafted UDF filesystem on such a disk can crash the helper kernel when a symlink is read. Windows ISOs are read by the helper's own reader (beastnet/python/beastnet/udf.py), not by the kernel. Ubuntu's tracker: stonking needed (upstream fixed in 7.3.2 and 7.4-rc1). Follow-up: move build/beastnet/packages.in to the first Ubuntu 26.10 kernel that has the fix (it appears in the stonking-updates or -security index), run devtools/e2e-on-kvm-host.sh lock, helper and kernelvex, and drop this statement.",
+      "timestamp": "2026-11-21T00:00:00Z"
     }
   ]
 }
