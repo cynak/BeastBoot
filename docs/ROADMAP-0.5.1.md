@@ -61,3 +61,20 @@ macOS runners and passed on a re-run of the same commit:
 
 Find the cause of the second, then make both skip (with the reason) where the
 runner cannot meet their conditions, as `test_small_screens_cut_nothing` does.
+
+## D. Vulnerability remediation
+
+The last full scan (made on the 0.4.x `dist/`, 2026-10-27) left no critical or
+high finding without a VEX decision, but 248 medium and 42 low findings open in
+shipped components and 426 medium and 131 low in build tooling.
+
+- Portable packages: python-build-standalone 20261026 -> 20261110 (CPython
+  3.15.2 unchanged; expat 2.10.0, zlib 1.4, libX11 1.8.14). Done on
+  `security/0.5.1-vulns`; all four packages build and verify.
+- Re-lock beast-net (`build/beastnet/lock.py`) and the build image pins
+  (`build/Containerfile`) to current Ubuntu security updates, rebuild, rescan
+  (`make vulns`), and regenerate `sbom/vex.kernel.openvex.json`.
+- Triage every critical or high finding the new scan shows; close as many
+  medium and low ones as the re-lock allows; publish the 0.5.1 SBOM and report.
+- CI: generate the SBOM for the CI `dist/` instead of `--no-sbom`
+  (`.github/workflows/ci.yml` TODO).
