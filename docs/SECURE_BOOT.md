@@ -365,6 +365,60 @@ and `mokutil --test-key ENROLL_THIS_KEY_IN_MOKMANAGER.cer` says whether it is en
 
 ## 4. Remove a certificate later
 
+### From the stick (0.5.1)
+
+Start the network helper ("Download an ISO from a link") and choose **More >
+"BeastBoot certificates on this computer"** (UEFI only). No installed Linux is
+needed. The screen:
+
+- **lists what is enrolled**, as shim reports it (`MokListRT`, `MokListXRT`):
+  each certificate's subject, SHA-256 and SHA-1, and what it is (this stick's
+  BeastBoot CA, BeastBoot's old certificate, built into shim, not BeastBoot's);
+- **"Remove BeastBoot's old certificate (0.4.x and older)"** requests its
+  deletion from MokList (`mokutil --delete`; MokManager shows **Delete MOK**).
+  Offered for a certificate in MokList whose SHA-256 is on the release's list
+  (`build/trust/beastboot/mok.json`, `remove`), or that has exactly the form
+  0.4.x and older gave it: self-signed, `CA:FALSE`, a subject that is only
+  `CN=beast-boot Secure Boot ...` or `CN=beast-booter Secure Boot ...`, the project's old name (release builds: `... release key`, your own
+  builds: `... key (local)`). The CA of 0.5.0 and later is `CA:TRUE` and never
+  matches. The bytes passed to mokutil are the ones shim reported;
+- **"Add the revocations of this release"** requests the leaf certificates the
+  release ships in `build/trust/beastboot/revoked/` for MokListX
+  (`mokutil --mokx --import`; MokManager shows **Enroll MOKX**), see
+  [section 7](#revoking-one-component-and-replacing-its-certificate-050).
+
+The rules, so that no request locks you out or leaves the wrong thing trusted:
+
+- Nothing is requested until you have seen the certificates with their
+  fingerprints, chosen **Continue**, and typed a new one-time password twice.
+  **Back** or leaving the password form requests nothing. Each request is
+  read back from its EFI variable (`MokDel`, `MokXNew`) and cancelled unless
+  it holds exactly the certificates shown.
+- Never offered or requested: this stick's own CA certificate
+  (`ENROLL_THIS_KEY_IN_MOKMANAGER.cer`), a certificate built into shim, any
+  certificate whose bytes are in one of this stick's signed files
+  (`EFI/BOOT/grubx64.efi`, `beast-net/vmlinuz`, `beast-booter/wimboot`: the
+  signature carries the leaf), and, in the release's list, a CA certificate
+  (the list is refused). Such entries are shown as "not requested" with the
+  reason. So this stick keeps starting after either change.
+- One request at a time: while any request waits for MokManager nothing new is
+  requested; the screen offers **Reboot now** instead.
+- **Secure Boot off:** the screen works and says that the lists matter only
+  once Secure Boot is on.
+- **Not enrolled** (or the revocations are already in MokListX): nothing is
+  offered. **Legacy BIOS, no efivarfs, no `MokListRT`** (not started through
+  shim), or the stick's signed files cannot be read: the screen explains why
+  and requests nothing.
+- The release's list comes from the stick and is checked against `mok.json`
+  (damage, not tampering). MokManager's **View key** shows the Subject and SHA-1
+  to compare with the screen and the release notes.
+
+After the request, reboot: MokManager opens before the menu. Choose the item
+named above, **View key**, **Continue**, **Yes**, type the password, **Reboot**.
+If it times out or you choose **Continue boot**, nothing changes.
+
+### With mokutil (any Linux)
+
 From Linux on that computer (any Secure Boot Ubuntu live USB works too),
 with the certificate file at hand:
 
@@ -396,7 +450,8 @@ certificate is self-signed and its subject is the name of the old key, for a
 release build `beast-boot Secure Boot release key`; the new one is the
 BeastBoot CA. Compare the SHA-1 fingerprints with the release notes if in
 doubt. BeastBoot cannot remove it for you: like enrolling, removing a MOK
-takes someone at that computer.
+takes someone at that computer. The helper's screen above does the same steps
+from the stick.
 
 ## 5. Use your own key instead
 
@@ -692,11 +747,12 @@ Certificates are the one BeastBoot can use today.
   certificate from a file you no longer trust yourself: `sbverify --list
   FILE` names its signer, and `make vulns` prints each signed file's leaf
   with its SHA-256.
-- **You must run `mokutil` yourself.** BeastBoot does not distribute MokListX
-  entries: the menu's "Trust Ubuntu's Secure Boot key" tool only knows
-  Ubuntu's published revocations, and any MOK change needs someone at the
-  computer to confirm it in MokManager. A release that revokes a leaf says so
-  in its notes and attaches the `.cer`.
+- **From the stick (0.5.1):** a release that revokes a leaf also ships it in
+  `build/trust/beastboot/` (listed in `mok.json`), and the helper's "BeastBoot
+  certificates on this computer" requests it ([section 4](#from-the-stick-051)).
+  Any MOK change still needs someone at the computer to confirm it in
+  MokManager. A release that revokes a leaf says so in its notes and attaches
+  the `.cer`, for the `mokutil` path above.
 - **One bad file, without waiting for a release:** import its Authenticode
   SHA-256 as a blocked hash, `mokutil --mokx --import-hash <authenticode
   sha256>` (`make vulns` prints the hash of each signed file).

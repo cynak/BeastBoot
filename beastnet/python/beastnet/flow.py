@@ -6,7 +6,7 @@ import os
 import re
 from urllib.parse import urlsplit
 
-from . import grubenv, trust
+from . import grubenv, mok, trust
 from .cmdline import netboot
 from .context import Context, Quit, make_request
 from .download import DownloadResult, Plan, human_size
@@ -107,6 +107,9 @@ class Interactive:
         items.append(Item("Disk tools: recovery and cloning", "disks",
                           hint="See disks and RAID sets, check health, clone, image or restore. "
                                "Every disk stays read-only until you confirm a copy target."))
+        items.append(Item(mok.TITLE, "mok", hint="Lists the Secure Boot certificates enrolled here. "
+                          "Removes BeastBoot's old 0.4.x certificate, or adds a revocation this "
+                          "release ships (confirmed in MokManager)."))
         choice = self.ui.menu("More", "", items + self.common_items())
         if choice == "network":
             self.netinfo = None
@@ -114,6 +117,8 @@ class Interactive:
             self.trust_ubuntu()
         elif choice == "disks":
             self.disk_tools()
+        elif choice == "mok":
+            self.mok_certs()
         elif choice:
             self.common(choice)
 
@@ -486,19 +491,9 @@ class Interactive:
                               kind="warn" if step == trust.CA else "")
         if go is not True:
             return
-        error = ""
-        while True:
-            v = self.ui.form("One-time password", "MokManager asks for this password once, after "
-                             "the reboot, to confirm the request. Choose a new one; it is used "
-                             "only for this request.",
-                             [Field("pw", "One-time password", secret=True,
-                                    hint="4-32 letters or digits. MokManager may use a US keyboard."),
-                              Field("again", "Type it again", secret=True)], error=error)
-            if v is None:
-                return
-            error = trust.check_password(v["pw"], v["again"])
-            if not error:
-                break
+        v = self.ask_mok_password()
+        if v is None:
+            return
         try:
             req = self.ui.task(TRUST_TITLE, f"Requesting it with mokutil ({req.var})...",
                                lambda: tr.request(step, v["pw"], v["again"]))
@@ -510,6 +505,90 @@ class Interactive:
         if choice:
             self.common(choice)
 
+    def ask_mok_password(self) -> dict | None:
+        """The one-time password MokManager asks for, typed twice (None: cancelled)."""
+        error = ""
+        while True:
+            v = self.ui.form("One-time password", "MokManager asks for this password once, after "
+                             "the reboot, to confirm the request. Choose a new one; it is used "
+                             "only for this request.",
+                             [Field("pw", "One-time password", secret=True,
+                                    hint="4-32 letters or digits. MokManager may use a US keyboard."),
+                              Field("again", "Type it again", secret=True)], error=error)
+            if v is None:
+                return None
+            error = trust.check_password(v["pw"], v["again"])
+            if not error:
+                return v
+
+    # -- BeastBoot certificates on this computer (docs/SECURE_BOOT.md s.4) --------
+    def mok_certs(self) -> None:
+        """List the MOK certificates; remove the 0.4.x one, add this release's revocations."""
+        tool = mok.MokCerts(self.ctx.paths, reporter=self.ctx.reporter, dry_run=self.ctx.dry_run,
+                            runner=self.ctx.system.runner, say=self.ctx.notes.append)
+        old = self.ui.set_mode("beast-net: Secure Boot certificates", ())
+        try:
+            while True:
+                try:
+                    st = self.ui.task(mok.TITLE, "Reading the Secure Boot certificate lists "
+                                      "(MokListRT, MokListXRT)...", tool.status)
+                except BeastNetError as e:
+                    self.show_error(e, mok.TITLE)
+                    return
+                items = [Item(mok.STEP_LABEL[s], s, hint=_MOK_HINT[s])
+                         for s in (mok.DELETE_OLD, mok.REVOKE) if st.can(s)]
+                if st.state == mok.AVAILABLE:
+                    items.append(Item("Show every enrolled certificate", "list"))
+                if st.pending:
+                    items.append(Item("Reboot now to confirm it in MokManager", "reboot"))
+                items += [Item("What does this do?", "about"), Item("Back", None)]
+                items += [it for it in self.common_items() if not (st.pending and it.value == "reboot")]
+                kind = "warn" if st.state == mok.UNAVAILABLE or st.to_delete else ""
+                choice = self.ui.menu(mok.TITLE, mok.state_text(st), items, kind=kind)
+                if choice is None:
+                    return
+                if choice == "about":
+                    self.ui.document("What does this do?", mok.ABOUT, [Item("Back", True)])
+                elif choice == "list":
+                    self.ui.document("Enrolled certificates", mok.list_text(st), [Item("Back", True)])
+                elif choice in (mok.DELETE_OLD, mok.REVOKE):
+                    self._mok_request(tool, st, choice)
+                else:
+                    self.common(choice)
+        finally:
+            self.ui.set_mode(*old)
+
+    def _mok_request(self, tool: mok.MokCerts, st: mok.Status, step: str) -> None:
+        try:
+            req = tool.plan(st, step)
+        except BeastNetError as e:
+            self.show_error(e, mok.TITLE)
+            return
+        go = self.ui.document(mok.STEP_LABEL[step], mok.request_text(req, st),
+                              [Item("Continue", True), Item("Back", False)], kind="warn")
+        if go is not True:
+            return
+        v = self.ask_mok_password()
+        if v is None:
+            return
+        try:
+            req = self.ui.task(mok.TITLE, f"Requesting it with mokutil ({req.var})...",
+                               lambda: tool.request(step, v["pw"], v["again"]))
+        except BeastNetError as e:
+            self.show_error(e, mok.TITLE)
+            return
+        choice = self.ui.menu("Requested: reboot to confirm", mok.next_text(req),
+                              [Item("Reboot now", "reboot"), Item("Back", None)], kind="ok")
+        if choice:
+            self.common(choice)
+
+
+_MOK_HINT = {
+    mok.DELETE_OLD: "Asks MokManager to remove the certificate BeastBoot 0.4.x and older signed "
+                    "with. This stick keeps working. Confirm it in MokManager after a reboot.",
+    mok.REVOKE: "Asks MokManager to refuse the signing certificates this release revoked. This "
+                "stick keeps working. Confirm it in MokManager after a reboot.",
+}
 
 _STEP_HINT = {
     trust.REVOCATIONS: "Puts the certificates Ubuntu revoked into MokListX first, so they stay "
