@@ -70,7 +70,7 @@ public certificates only:
   needed. Add the SHA-256 of the 0.4.x release certificate here (from the 0.4.x
   release notes). Without it the helper still offers certificates in the form 0.4.x's
   `build/keygen.sh` made (self-signed, `CA:FALSE`, subject only
-  `CN=beast-boot Secure Boot ...`).
+  `CN=beast-boot Secure Boot ...` or `CN=beast-booter Secure Boot ...`). The 0.4.0 and 0.4.1 release certificate is listed: `CN=beast-booter Secure Boot release key`, SHA-256 `294bd966...260a`.
 - `revoke`: `{"file": "revoked/<sha256>.der", "sha256": ..., "component": "grub|kernel|wimboot", "why": ...}`
   leaf certificates for MokListX (`mokutil --mokx --import`). Never a CA (refused), and
   never the leaf the release itself is signed with (the helper refuses it at runtime,

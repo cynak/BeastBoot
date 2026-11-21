@@ -51,6 +51,8 @@ class Certs:
                     "extendedKeyUsage=codeSigning"]
         self.old = _self_signed(d, "old", "/CN=beast-boot Secure Boot release key", leaf_ext)
         self.old_local = _self_signed(d, "oldl", "/CN=beast-boot Secure Boot key (local)", leaf_ext)
+        self.old_er = _self_signed(d, "olde", "/CN=beast-booter Secure Boot release key", leaf_ext)
+        self.old_er_local = _self_signed(d, "oldel", "/CN=beast-booter Secure Boot key (local)", leaf_ext)
         self.other_form = _self_signed(d, "of", "/OU=x/CN=beast-boot Secure Boot key", leaf_ext)
         self.ca = _self_signed(d, "ca", "/CN=beast-boot Secure Boot CA (local)",
                                ["basicConstraints=critical,CA:TRUE,pathlen:0",
@@ -129,6 +131,8 @@ def test_cert_fields(c):
     assert not leaf.ca and not leaf.self_issued and leaf.issuer == ca.subject
     assert mok.looks_old(old) and mok.looks_old(trust.der_cert_fields(c.old_local))
     assert not mok.looks_old(ca) and not mok.looks_old(leaf)
+    # 0.4.0 and 0.4.1 were released under the old name beast-booter
+    assert mok.looks_old(trust.der_cert_fields(c.old_er)) and mok.looks_old(trust.der_cert_fields(c.old_er_local))
     assert not mok.looks_old(trust.der_cert_fields(c.other_form))
     assert not mok.looks_old(trust.der_cert_fields(c.foreign))
 

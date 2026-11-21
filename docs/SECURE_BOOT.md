@@ -379,7 +379,7 @@ needed. The screen:
   Offered for a certificate in MokList whose SHA-256 is on the release's list
   (`build/trust/beastboot/mok.json`, `remove`), or that has exactly the form
   0.4.x and older gave it: self-signed, `CA:FALSE`, a subject that is only
-  `CN=beast-boot Secure Boot ...` (release builds: `... release key`, your own
+  `CN=beast-boot Secure Boot ...` or `CN=beast-booter Secure Boot ...`, the project's old name (release builds: `... release key`, your own
   builds: `... key (local)`). The CA of 0.5.0 and later is `CA:TRUE` and never
   matches. The bytes passed to mokutil are the ones shim reported;
 - **"Add the revocations of this release"** requests the leaf certificates the

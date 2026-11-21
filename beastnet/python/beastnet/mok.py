@@ -9,7 +9,7 @@ user in MokManager after a reboot with a one-time password:
   offered only when it is in MokList and either its SHA-256 is on the release's
   list (build/trust/beastboot/mok.json ``remove``) or it has exactly the form
   0.4.x's build/keygen.sh gave it (self-issued, ``CA:FALSE``, a subject that is
-  only ``CN=beast-boot Secure Boot ...``). The stick's own CA certificate, a
+  only ``CN=beast-boot Secure Boot ...`` or ``CN=beast-booter Secure Boot ...``). The stick's own CA certificate, a
   certificate built into shim, and one that signed a file of this stick are
   never offered.
 - **add this release's revocations**: the leaf certificates the release ships
@@ -44,8 +44,10 @@ SHIM_ON_ESP = ("EFI", "BOOT", "BOOTX64.EFI")
 SIGNED_ON_ESP = (("EFI", "BOOT", "grubx64.efi"), ("beast-net", "vmlinuz"), ("beast-booter", "wimboot"))
 COMPONENTS = ("grub", "kernel", "wimboot")
 # 0.1.0 - 0.4.x build/keygen.sh: "CN = $BB_KEY_CN", default "beast-boot Secure Boot key (local)",
-# release builds "beast-boot Secure Boot release key"; self-signed, CA:FALSE.
-OLD_SUBJECT_RE = re.compile(r"CN=beast-boot Secure Boot (?:[^,+=\\]|\\.)*")
+# release builds "beast-boot Secure Boot release key"; self-signed, CA:FALSE. Under the project's
+# old name it was "beast-booter ...": the 0.4.0 and 0.4.1 releases shipped
+# "CN=beast-booter Secure Boot release key" (SHA-256 294bd966..., in mok.json "remove").
+OLD_SUBJECT_RE = re.compile(r"CN=beast-boot(?:er)? Secure Boot (?:[^,+=\\]|\\.)*")
 
 TITLE = "BeastBoot certificates on this computer"
 DELETE_OLD, REVOKE = "delete-old", "revoke"

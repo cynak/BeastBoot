@@ -1,7 +1,12 @@
 {
   "schema": 1,
   "about": "BeastBoot's own certificate changes the helper can request (beastnet/python/beastnet/mok.py, docs/SECURE_BOOT.md s.4). Public certificates only. remove: SHA-256 of old certificates to delete from MokList (the certificate itself is read from MokListRT). revoke: leaf certificates (revoked/<sha256>.der) to add to MokListX. files: every file here except mok.json, with its SHA-256.",
-  "remove": [],
+  "remove": [
+    {
+      "sha256": "294bd966257bff2aa69120f2149b9532bb9f53e099e835d66c635e2510fc260a",
+      "what": "the BeastBoot 0.4.0 and 0.4.1 release certificate (CN=beast-booter Secure Boot release key)"
+    }
+  ],
   "revoke": [],
   "files": {}
 }
