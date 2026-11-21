@@ -13,6 +13,8 @@
 #            e2e       pytest on the files and options after -- (e.g. -- tests/e2e/test_e2e_smoke.py -k uefi;
 #                      also other suites: -- installer/tests tests/menu devtools/tests); without them
 #                      tests/e2e except the two Disk tools files. Needs the helper step's dist.
+#            gui       the Tk window tests (installer/tests/test_x_gui_*.py) on an Xvfb display, with the
+#                      image's python3-tk (as portable-test.yml does with xvfb-run); PYTEST_ARGS after --
 #            signflow  the release's signing split: build unsigned, build/sign.sh with a second key, two
 #                      key-less rebuilds that must be byte-identical (docs/RELEASING.md)
 #            sbom      build/verify-dist.sh (arguments after -- go to it, e.g. -- --rebuild) and
@@ -214,7 +216,7 @@ pytest_summary() { # STEP: last pytest summary line of its log
   grep -E '^(=+ )?[0-9]+ (passed|failed|skipped|error|deselected)' "$LOGS/$1.log" | tail -n 1 | tr -d '='
 }
 
-step_pytest() { # unit|disks|e2e [PYTEST_ARGS...]
+step_pytest() { # unit|disks|e2e|gui [PYTEST_ARGS...]
   local step="$1"; shift
   if run_container "$step" "$@"; then log "RESULT $step PASS $(pytest_summary "$step")"
   else log "RESULT $step FAIL $(pytest_summary "$step") (see $LOGS/$step.log)"; grep -E '^FAILED|^ERROR' "$LOGS/$step.log" | head -n 20 >&2 || true; return 1; fi
@@ -275,7 +277,7 @@ main() {
   init_remote
   case "$step" in
     sync|image|status|clean) "step_$step" ;;
-    unit|disks|e2e) step_pytest "$step" "${pyargs[@]}" ;;
+    unit|disks|e2e|gui) step_pytest "$step" "${pyargs[@]}" ;;
     helper|fixtures|signflow|sbom|sbomcheck) step_inner "$step" "${pyargs[@]}" ;;
     vulnscan|kernelvex)
       local rc=0 f
