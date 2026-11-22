@@ -157,8 +157,10 @@ def test_the_confirmation_screen_says_so(env, monkeypatch):
 def _stopped_copy(env, monkeypatch):
     monkeypatch.setenv("STUB_DELAY", "0.05")
     p = mk(env, confirm="123456")
-    n = []
-    r = C.run(env.ctx, p, should_stop=lambda: n.append(1) or len(n) > 40, hooks=env.hooks)
+    work = C._work_map(env.ctx, p)
+    # stop once ddrescue has finished part of the disk, not after a number of polls: on a slow
+    # runner the stub may not have copied anything yet after 40 polls (0.4 s)
+    r = C.run(env.ctx, p, should_stop=lambda: C.mapfile_state(work, p.size)[0] > 0, hooks=env.hooks)
     assert r.resumable and 0 < r.bytes < p.size
     monkeypatch.setenv("STUB_DELAY", "0")
     return p
