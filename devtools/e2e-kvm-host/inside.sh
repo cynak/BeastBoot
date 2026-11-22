@@ -10,6 +10,7 @@
 #   disks     tests/e2e/test_e2e_disks.py and test_e2e_disks_copy.py against /w/dist and the fixture cache
 #   e2e       pytest on the given files and options against /w/dist (QEMU with KVM: BIOS, UEFI, Secure
 #             Boot); without arguments tests/e2e except the two Disk tools files
+#   gui       installer/tests/test_x_gui_*.py on an Xvfb display (BB_GUI_TEST_DISPLAY), python3-tk
 #   signflow  the release's signing split by hand (docs/RELEASING.md "Signing in its own job"): build
 #             unsigned with one throw-away key set, build/sign.sh with the three leaves of a second CA
 #             (whose key is elsewhere), rebuild twice without a private key (BB_PRESIGNED_DIR): the two
@@ -208,6 +209,15 @@ step_e2e() {
     --junitxml="$LOGS/e2e.xml" "$@"
 }
 
+step_gui() {
+  venv
+  "$VENV/bin/python" -c 'import tkinter; tkinter.Tcl()' || die "no tkinter in the image (rebuild it: image step)"
+  # shellcheck disable=SC2016 # $DISPLAY must expand inside xvfb-run, not here
+  nice -n 10 xvfb-run -a sh -c 'BB_GUI_TEST_DISPLAY=$DISPLAY exec "$@"' sh \
+    "$VENV/bin/python" -m pytest -q -p no:cacheprovider -rsfE --tb=short \
+    --junitxml="$LOGS/gui.xml" installer/tests/test_x_gui_window.py installer/tests/test_x_gui_scroll_window.py "$@"
+}
+
 step_signflow() {
   local d="$W/signflow" n id_a id_b
   # expect_refusal WHAT LOG CMD...: CMD must fail; its output goes to LOG
@@ -348,7 +358,7 @@ main() {
   fi
   setup
   case "$step" in
-    unit|helper|fixtures|disks|e2e|signflow|sbom|sbomcheck|vulnscan|kernelvex|lock) "step_$step" "$@" ;;
+    unit|helper|fixtures|disks|e2e|gui|signflow|sbom|sbomcheck|vulnscan|kernelvex|lock) "step_$step" "$@" ;;
     *) die "unknown step $step" ;;
   esac
 }
